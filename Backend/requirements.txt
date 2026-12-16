@@ -1,0 +1,22 @@
+fastapi>=0.115.0
+uvicorn>=0.32.0
+sqlalchemy>=2.0.36
+alembic>=1.13.2
+psycopg2-binary>=2.9.13
+pydantic>=2.9.2
+pandas>=2.2.0
+numpy>=1.26.0
+yfinance>=0.2.43
+python-dotenv>=1.0.1
+tzdata>=2024.1
+langgraph>=0.2.5
+langchain>=0.3.14
+langchain-community>=0.3.14
+langchain-core>=0.3.33
+# crewai is optional - not compatible with Python 3.14 yet
+# crewai>=0.108.0
+requests>=2.31.0
+beautifulsoup4>=4.12.3
+feedparser>=6.0.11
+tenacity>=8.5.0
+python-multipart>=0.0.9
