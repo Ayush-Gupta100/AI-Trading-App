@@ -496,8 +496,15 @@ def get_agent_executions(db: Session = Depends(get_db), limit: int = Query(20, l
 
 @app.get("/api/market/watchlist")
 def get_market_watchlist(db: Session = Depends(get_db)):
+    import math
     from app.data.yfinance_client import yfinance_client, to_yfinance_symbol
     from app.core.timezone import to_india
+
+    def safe_round(val, ndigits=2):
+        if val is None:
+            return None
+        f = float(val)
+        return round(f, ndigits) if math.isfinite(f) else None
 
     instruments = db.query(models.Instrument).filter(
         models.Instrument.is_active == True,
@@ -512,7 +519,7 @@ def get_market_watchlist(db: Session = Depends(get_db)):
         symbol = inst.symbol
         price = prices.get(symbol)
 
-        # Fetch 2-day daily history to compute change/changePct/dayHigh/dayLow/volume
+        # Try to fetch 2-day history for change/changePct/dayHigh/dayLow/volume
         change = None
         change_pct = None
         day_high = None
@@ -522,16 +529,20 @@ def get_market_watchlist(db: Session = Depends(get_db)):
 
         try:
             hist = yfinance_client.get_historical_data(symbol, period="2d", interval="1d")
-            if hist is not None and not hist.empty and len(hist) >= 2:
+            if hist is not None and not hist.empty:
                 latest = hist.iloc[-1]
-                prev = hist.iloc[-2]
-                price = float(latest["close"]) if price is None else price
-                previous_close = float(prev["close"])
-                change = price - previous_close
-                change_pct = (change / previous_close * 100) if previous_close else 0.0
+                if price is None:
+                    price = float(latest["close"])
+                if len(hist) >= 2:
+                    prev = hist.iloc[-2]
+                    previous_close = float(prev["close"])
+                    if previous_close != 0:
+                        change = float(latest["close"]) - previous_close
+                        change_pct = (change / previous_close * 100)
                 day_high = float(latest["high"])
                 day_low = float(latest["low"])
-                volume = int(latest["volume"]) if latest["volume"] is not None else None
+                vol = latest["volume"]
+                volume = int(vol) if vol is not None and math.isfinite(float(vol)) else None
         except Exception:
             pass
 
@@ -540,12 +551,12 @@ def get_market_watchlist(db: Session = Depends(get_db)):
             "name": inst.name,
             "category": inst.category,
             "exchange": inst.exchange,
-            "price": round(price, 2) if price is not None else None,
-            "previousClose": round(previous_close, 2) if previous_close is not None else None,
-            "change": round(change, 2) if change is not None else None,
-            "changePct": round(change_pct, 2) if change_pct is not None else None,
-            "dayHigh": round(day_high, 2) if day_high is not None else None,
-            "dayLow": round(day_low, 2) if day_low is not None else None,
+            "price": safe_round(price),
+            "previousClose": safe_round(previous_close),
+            "change": safe_round(change),
+            "changePct": safe_round(change_pct),
+            "dayHigh": safe_round(day_high),
+            "dayLow": safe_round(day_low),
             "volume": volume,
         })
 

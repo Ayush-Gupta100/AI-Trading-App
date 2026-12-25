@@ -22,9 +22,9 @@ class PaperTradingEngine:
         if not portfolio:
             portfolio = Portfolio(
                 name=name,
-                initial_capital=100000.0,
-                available_cash=100000.0,
-                total_value=100000.0,
+                initial_capital=2000.0,
+                available_cash=2000.0,
+                total_value=2000.0,
             )
             self.db.add(portfolio)
             self.db.commit()
