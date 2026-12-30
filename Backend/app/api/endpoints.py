@@ -546,7 +546,7 @@ def get_market_watchlist(db: Session = Depends(get_db)):
                 "symbol": s.symbol,
                 "name": s.name,
                 "category": s.category,
-                "exchange": s.exchange or "NSE",
+                "exchange": "NSE",
                 "source": "selected",
                 "quantity_held": 0.0,
                 "avg_price": 0.0,
