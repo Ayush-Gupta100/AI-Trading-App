@@ -1,10 +1,14 @@
 import time
+import socket
 import yfinance as yf
 import pandas as pd
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
 from app.core.timezone import now_india, to_india, INDIA_TZ
 from app.core.logging import backend_logger
+
+# Prevent yfinance socket calls from hanging indefinitely (Render request killer)
+socket.setdefaulttimeout(12)
 
 # Symbol mapping: Indian stocks need .NS suffix for yfinance
 INDEX_SYMBOLS = {
