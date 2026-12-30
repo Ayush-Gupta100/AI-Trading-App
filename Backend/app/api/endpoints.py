@@ -506,18 +506,60 @@ def get_market_watchlist(db: Session = Depends(get_db)):
         f = float(val)
         return round(f, ndigits) if math.isfinite(f) else None
 
-    instruments = db.query(models.Instrument).filter(
-        models.Instrument.is_active == True,
-        models.Instrument.is_tradable == True,
-    ).all()
+    # 1. Stocks bought in portfolio (holdings with quantity > 0)
+    holdings = (
+        db.query(models.Holding)
+        .filter(models.Holding.quantity > 0)
+        .all()
+    )
+    holding_map = {h.symbol: h for h in holdings}
 
-    symbols = [i.symbol for i in instruments]
-    prices = yfinance_client.get_multiple_prices(symbols) if symbols else {}
+    # 2. Stocks chosen by AI/LLM for trading (active selected stocks)
+    selected = (
+        db.query(models.SelectedStock)
+        .filter(models.SelectedStock.is_active == True)
+        .order_by(desc(models.SelectedStock.selection_timestamp))
+        .all()
+    )
+    selected_map = {s.symbol: s for s in selected}
+
+    # 3. Merge symbols: holdings first, then selected picks
+    merged_symbols = []
+    merged_meta = {}
+    for h in holdings:
+        merged_symbols.append(h.symbol)
+        merged_meta[h.symbol] = {
+            "symbol": h.symbol,
+            "name": h.symbol,
+            "category": "EQUITY",
+            "exchange": "NSE",
+            "source": "portfolio",
+            "quantity_held": float(h.quantity),
+            "avg_price": float(h.average_price) if h.average_price else 0.0,
+            "selection_score": None,
+            "selection_reason": None,
+        }
+    for s in selected:
+        if s.symbol not in merged_meta:
+            merged_symbols.append(s.symbol)
+            merged_meta[s.symbol] = {
+                "symbol": s.symbol,
+                "name": s.name,
+                "category": s.category,
+                "exchange": s.exchange or "NSE",
+                "source": "selected",
+                "quantity_held": 0.0,
+                "avg_price": 0.0,
+                "selection_score": float(s.selection_score) if s.selection_score is not None else None,
+                "selection_reason": s.selection_reason,
+            }
+
+    prices = yfinance_client.get_multiple_prices(merged_symbols) if merged_symbols else {}
 
     result = []
-    for inst in instruments:
-        symbol = inst.symbol
+    for symbol in merged_symbols:
         price = prices.get(symbol)
+        meta = merged_meta[symbol]
 
         # Try to fetch 2-day history for change/changePct/dayHigh/dayLow/volume
         change = None
@@ -548,9 +590,9 @@ def get_market_watchlist(db: Session = Depends(get_db)):
 
         result.append({
             "symbol": symbol,
-            "name": inst.name,
-            "category": inst.category,
-            "exchange": inst.exchange,
+            "name": meta["name"],
+            "category": meta["category"],
+            "exchange": meta["exchange"],
             "price": safe_round(price),
             "previousClose": safe_round(previous_close),
             "change": safe_round(change),
@@ -558,6 +600,11 @@ def get_market_watchlist(db: Session = Depends(get_db)):
             "dayHigh": safe_round(day_high),
             "dayLow": safe_round(day_low),
             "volume": volume,
+            "source": meta["source"],
+            "quantity_held": meta["quantity_held"],
+            "avg_price": meta["avg_price"],
+            "selection_score": meta["selection_score"],
+            "selection_reason": meta["selection_reason"],
         })
 
     return result
