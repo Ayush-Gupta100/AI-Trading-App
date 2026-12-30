@@ -43,7 +43,7 @@ class Settings:
         self.NEWS_API_KEY: Optional[str] = os.getenv("NEWS_API_KEY")
 
         # Trading
-        self.INITIAL_CAPITAL: float = float(os.getenv("INITIAL_CAPITAL", "100000.0"))
+        self.INITIAL_CAPITAL: float = float(os.getenv("INITIAL_CAPITAL", "10000.0"))
         self.BASE_CURRENCY: str = os.getenv("BASE_CURRENCY", "INR")
 
         # Market
@@ -66,7 +66,7 @@ class Settings:
         self.WORKER_LOOP_SLEEP_SECONDS: int = int(os.getenv("WORKER_LOOP_SLEEP_SECONDS", "30"))
 
         # Risk management
-        self.MAX_ALLOCATION_PER_STOCK: float = float(os.getenv("MAX_ALLOCATION_PER_STOCK", "0.10"))
+        self.MAX_ALLOCATION_PER_STOCK: float = float(os.getenv("MAX_ALLOCATION_PER_STOCK", "0.80"))
         self.MAX_PORTFOLIO_EXPOSURE: float = float(os.getenv("MAX_PORTFOLIO_EXPOSURE", "0.80"))
         self.MAX_POSITIONS: int = int(os.getenv("MAX_POSITIONS", "5"))
         self.STOP_LOSS_PCT: float = float(os.getenv("STOP_LOSS_PCT", "0.02"))
