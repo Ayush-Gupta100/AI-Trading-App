@@ -51,6 +51,21 @@ class StrategyResult:
     risk_score: float
     reasoning: str
 
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to JSON-serializable dict."""
+        return {
+            "symbol": str(self.symbol),
+            "signal_type": str(self.signal_type),
+            "strategy_name": str(self.strategy_name),
+            "price": float(self.price) if self.price is not None else None,
+            "confidence": float(self.confidence) if self.confidence is not None else 0.0,
+            "stop_loss": float(self.stop_loss) if self.stop_loss is not None else None,
+            "take_profit": float(self.take_profit) if self.take_profit is not None else None,
+            "quantity_suggested": float(self.quantity_suggested) if self.quantity_suggested is not None else None,
+            "risk_score": float(self.risk_score) if self.risk_score is not None else 0.0,
+            "reasoning": str(self.reasoning) if self.reasoning is not None else "",
+        }
+
 
 class TradingEngine:
     """Runs deterministic strategies on selected instruments and generates signals."""

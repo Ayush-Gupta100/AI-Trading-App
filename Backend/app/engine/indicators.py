@@ -146,16 +146,33 @@ class Signal:
         risk_score: float = 0.0,
         reasoning: Optional[str] = None,
     ):
-        self.symbol = symbol
-        self.signal_type = signal_type
-        self.strategy_name = strategy_name
-        self.price = price
-        self.confidence = confidence
-        self.stop_loss = stop_loss
-        self.take_profit = take_profit
-        self.quantity_suggested = quantity_suggested
-        self.risk_score = risk_score
-        self.reasoning = reasoning
+        self.symbol = str(symbol)
+        self.signal_type = str(signal_type)
+        self.strategy_name = str(strategy_name)
+        self.price = float(price) if price is not None else None
+        self.confidence = float(confidence) if confidence is not None else 0.0
+        self.stop_loss = float(stop_loss) if stop_loss is not None else None
+        self.take_profit = float(take_profit) if take_profit is not None else None
+        self.quantity_suggested = (
+            float(quantity_suggested) if quantity_suggested is not None else None
+        )
+        self.risk_score = float(risk_score) if risk_score is not None else 0.0
+        self.reasoning = str(reasoning) if reasoning is not None else ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to JSON-serializable dict."""
+        return {
+            "symbol": self.symbol,
+            "signal_type": self.signal_type,
+            "strategy_name": self.strategy_name,
+            "price": self.price,
+            "confidence": self.confidence,
+            "stop_loss": self.stop_loss,
+            "take_profit": self.take_profit,
+            "quantity_suggested": self.quantity_suggested,
+            "risk_score": self.risk_score,
+            "reasoning": self.reasoning,
+        }
 
 
 class Strategies:

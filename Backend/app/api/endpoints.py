@@ -631,6 +631,18 @@ def run_agent_cycle(db: Session = Depends(get_db)):
 
     try:
         result = trading_graph.invoke({})
+
+        # Convert Signal/StrategyResult objects to JSON-serializable dicts
+        def _to_serializable(obj):
+            if hasattr(obj, "to_dict"):
+                return obj.to_dict()
+            if isinstance(obj, list):
+                return [_to_serializable(x) for x in obj]
+            if isinstance(obj, dict):
+                return {k: _to_serializable(v) for k, v in obj.items()}
+            return obj
+
+        result = _to_serializable(result)
         return {"status": "completed", "result": result}
     except Exception as e:
         return {"status": "error", "message": str(e)}
