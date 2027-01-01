@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from app.core.config import settings
 from app.core.database import SessionLocal, engine, init_db, get_db
 from app.core.logging import backend_logger
-from app.core.timezone import now_india, format_india_dt
+from app.core.timezone import now_india, is_market_open, format_india_dt
 from app.core.calendar import market_calendar
 from app.core.risk import risk_manager
 from app import models, schemas
@@ -608,6 +608,37 @@ def get_market_watchlist(db: Session = Depends(get_db)):
         })
 
     return result
+
+
+@app.get("/api/agent/run")
+def run_agent_cycle(db: Session = Depends(get_db)):
+    """CRON-triggered agent cycle with PostgreSQL advisory lock.
+    Safe to hit every 30s; concurrent hits return 'busy' until the
+    previous cycle finishes.
+    """
+    from app.workflows.trading_graph import trading_graph
+
+    now = now_india()
+    if not is_market_open(now):
+        return {"status": "market_closed", "time": now.isoformat()}
+
+    lock_key = 987654321
+    conn = db.connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_lock(%s)", (lock_key,))
+            acquired = cur.fetchone()[0]
+        if not acquired:
+            return {"status": "busy", "message": "Another agent cycle is already running"}
+
+        try:
+            result = trading_graph.invoke({})
+            return {"status": "completed", "result": result}
+        finally:
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
 
 
 @app.get("/api/market/prices")
