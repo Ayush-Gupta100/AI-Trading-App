@@ -1,11 +1,41 @@
-"""Trading strategy engine and execution logic."""
+"""Trading strategy engine and execution logic.
+
+Runs deterministic strategies on selected instruments and generates signals.
+Supports market-regime routing via Nifty 50 detection.
+"""
 
 from typing import List, Optional, Dict, Any
 from dataclasses import dataclass
-from app.engine.indicators import Strategies, Signal
+from app.engine.indicators import Strategies, Signal, Indicators
 from app.core.risk import RiskManager, RiskCheckResult
 from app.core.logging import backend_logger
 from app.data.yfinance_client import yfinance_client
+
+
+# Strategy router: market regime -> enabled strategy names
+STRATEGY_ROUTER = {
+    "TRENDING": [
+        "RSP_MOMENTUM",
+        "Momentum EMA Crossover",
+    ],
+    "SIDEWAYS": [
+        "Bollinger RSI Mean Reversion",
+    ],
+    "HIGH_VOLATILITY": [
+        "ATR Breakout",
+    ],
+    "BEARISH": [],
+    "NEUTRAL": [],
+}
+
+# Map strategy display names to method names on Strategies class
+STRATEGY_METHOD_MAP = {
+    "RSP_MOMENTUM": "rsp_momentum_pro",
+    "Momentum EMA Crossover": "momentum_ema_crossover",
+    "Bollinger RSI Mean Reversion": "bollinger_rsi_mean_reversion",
+    "ATR Breakout": "atr_breakout",
+    "Trend Following": "trend_following",
+}
 
 
 @dataclass
@@ -33,7 +63,35 @@ class TradingEngine:
             "Bollinger RSI Mean Reversion": self.strategies.bollinger_rsi_mean_reversion,
             "ATR Breakout": self.strategies.atr_breakout,
             "Trend Following": self.strategies.trend_following,
+            "RSP_MOMENTUM": self.strategies.rsp_momentum_pro,
         }
+
+    def _detect_market_regime(
+        self,
+        nifty_df: Optional[Any],
+        market_regime: Optional[str],
+    ) -> Optional[str]:
+        """Resolve the market regime. If not provided, detect from Nifty df."""
+        if market_regime is not None:
+            return market_regime
+        if nifty_df is not None:
+            return Indicators.detect_regime(nifty_df)
+        return None
+
+    def _get_enabled_strategies(
+        self,
+        market_regime: Optional[str],
+        enabled_strategies: Optional[List[str]],
+    ) -> List[str]:
+        """Return the list of strategies to evaluate based on regime router."""
+        if enabled_strategies is not None:
+            return list(enabled_strategies)
+
+        if market_regime is None:
+            # No regime info: run all available strategies (backward compatible)
+            return list(self.strategy_map.keys())
+
+        return list(STRATEGY_ROUTER.get(market_regime, []))
 
     def evaluate_instrument(
         self,
@@ -44,10 +102,12 @@ class TradingEngine:
         current_positions: int,
         existing_position_value: float = 0.0,
         enabled_strategies: Optional[List[str]] = None,
+        nifty_df: Optional[Any] = None,
+        market_regime: Optional[str] = None,
     ) -> List[StrategyResult]:
-        """Evaluate all enabled strategies for a single instrument."""
-        if enabled_strategies is None:
-            enabled_strategies = list(self.strategy_map.keys())
+        """Evaluate strategies for a single instrument with regime routing."""
+        market_regime = self._detect_market_regime(nifty_df, market_regime)
+        enabled_strategies = self._get_enabled_strategies(market_regime, enabled_strategies)
 
         results = []
         current_price = float(df["close"].iloc[-1])
@@ -57,7 +117,16 @@ class TradingEngine:
                 continue
 
             try:
-                signal: Signal = self.strategy_map[strategy_name](df, symbol)
+                method_name = STRATEGY_METHOD_MAP.get(strategy_name, strategy_name.lower().replace(" ", "_"))
+                method = getattr(self.strategies, method_name, None)
+                if method is None:
+                    continue
+
+                # RSP_MOMENTUM needs nifty_df; others take (df, symbol)
+                if strategy_name == "RSP_MOMENTUM":
+                    signal: Signal = method(df, symbol, nifty_df)
+                else:
+                    signal: Signal = method(df, symbol)
             except Exception as e:
                 backend_logger.error(
                     f"Strategy {strategy_name} error for {symbol}: {str(e)}",
@@ -124,14 +193,17 @@ class TradingEngine:
         current_positions: int,
         positions_by_symbol: Dict[str, float],
         enabled_strategies: Optional[List[str]] = None,
+        nifty_df: Optional[Any] = None,
+        market_regime: Optional[str] = None,
     ) -> List[StrategyResult]:
-        """Evaluate strategies for all instruments."""
+        """Evaluate strategies for all instruments with regime routing."""
         all_results = []
         for symbol, df in instruments_data.items():
             existing_value = positions_by_symbol.get(symbol, 0.0)
             results = self.evaluate_instrument(
                 symbol, df, portfolio_value, available_cash,
                 current_positions, existing_value, enabled_strategies,
+                nifty_df, market_regime,
             )
             all_results.extend(results)
         return all_results
