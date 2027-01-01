@@ -6,6 +6,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 from typing import List, Optional
 from datetime import datetime, timedelta
+import threading
+
+_agent_lock = threading.Lock()
+_selection_lock = threading.Lock()
 
 from app.core.config import settings
 from app.core.database import SessionLocal, engine, init_db, get_db
@@ -622,23 +626,16 @@ def run_agent_cycle(db: Session = Depends(get_db)):
     if not is_market_open(now):
         return {"status": "market_closed", "time": now.isoformat()}
 
-    lock_key = 987654321
-    conn = db.connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT pg_try_advisory_lock(%s)", (lock_key,))
-            acquired = cur.fetchone()[0]
-        if not acquired:
-            return {"status": "busy", "message": "Another agent cycle is already running"}
+    if not _agent_lock.acquire(blocking=False):
+        return {"status": "busy", "message": "Another agent cycle is already running"}
 
-        try:
-            result = trading_graph.invoke({})
-            return {"status": "completed", "result": result}
-        finally:
-            with conn.cursor() as cur:
-                cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+    try:
+        result = trading_graph.invoke({})
+        return {"status": "completed", "result": result}
     except Exception as e:
         return {"status": "error", "message": str(e)}
+    finally:
+        _agent_lock.release()
 
 
 @app.get("/api/selection/run")
@@ -653,109 +650,102 @@ def run_selection_cycle(db: Session = Depends(get_db)):
     from app.models import StockSelectionRun, SelectedStock, Instrument
     from app.core.timezone import now_india
 
-    lock_key = 123456789
-    conn = db.connection()
+    if not _selection_lock.acquire(blocking=False):
+        return {"status": "busy", "message": "Another selection cycle is already running"}
+
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT pg_try_advisory_lock(%s)", (lock_key,))
-            acquired = cur.fetchone()[0]
-        if not acquired:
-            return {"status": "busy", "message": "Another selection cycle is already running"}
+        run_id = str(uuid.uuid4())
+        now = now_india()
 
-        try:
-            run_id = str(uuid.uuid4())
-            now = now_india()
+        run = StockSelectionRun(
+            id=run_id,
+            run_type="manual",
+            selection_time=now.strftime("%H:%M"),
+            status="running",
+            started_at=now,
+        )
+        db.add(run)
+        db.commit()
 
-            run = StockSelectionRun(
-                id=run_id,
-                run_type="manual",
-                selection_time=now.strftime("%H:%M"),
-                status="running",
-                started_at=now,
-            )
-            db.add(run)
-            db.commit()
+        research_result = research_crew.run_selection(max_stocks=settings.MAX_SELECTED_STOCKS)
 
-            research_result = research_crew.run_selection(max_stocks=settings.MAX_SELECTED_STOCKS)
-
-            candidates = [
-                {"symbol": s, "name": s, "category": "EQUITY", "sector": None, "reason": "CrewAI candidate"}
-                for s in [
-                    "RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK",
-                    "HINDUNILVR", "ITC", "BHARTIARTL", "KOTAKBANK", "LT",
-                    "AXISBANK", "ASIANPAINT", "MARUTI", "SUNPHARMA", "TITAN",
-                ]
+        candidates = [
+            {"symbol": s, "name": s, "category": "EQUITY", "sector": None, "reason": "CrewAI candidate"}
+            for s in [
+                "RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK",
+                "HINDUNILVR", "ITC", "BHARTIARTL", "KOTAKBANK", "LT",
+                "AXISBANK", "ASIANPAINT", "MARUTI", "SUNPHARMA", "TITAN",
             ]
+        ]
 
-            graph_state = {
-                "run_id": run_id,
-                "selection_time": now.strftime("%H:%M"),
-                "messages": [],
-                "market_overview": research_result.get("market_research"),
-                "candidates": candidates,
-                "news_articles": research_result.get("news_articles", []),
-                "stock_analysis": research_result.get("stock_analyses", []),
-                "risk_analysis": research_result.get("risk_evaluations", []),
-                "final_ranking": None,
-                "status": "running",
-                "error": None,
-            }
+        graph_state = {
+            "run_id": run_id,
+            "selection_time": now.strftime("%H:%M"),
+            "messages": [],
+            "market_overview": research_result.get("market_research"),
+            "candidates": candidates,
+            "news_articles": research_result.get("news_articles", []),
+            "stock_analysis": research_result.get("stock_analyses", []),
+            "risk_analysis": research_result.get("risk_evaluations", []),
+            "final_ranking": None,
+            "status": "running",
+            "error": None,
+        }
 
-            graph_result = selection_graph.invoke(graph_state)
-            selected_stocks = graph_result.get("final_ranking", [])
-            count = 0
+        graph_result = selection_graph.invoke(graph_state)
+        selected_stocks = graph_result.get("final_ranking", [])
+        count = 0
 
-            for stock in selected_stocks:
-                instrument = db.query(Instrument).filter(Instrument.symbol == stock["symbol"]).first()
-                if not instrument:
-                    instrument = Instrument(
-                        symbol=stock["symbol"],
-                        name=stock.get("name", stock["symbol"]),
-                        category=stock.get("category", "EQUITY"),
-                        sector=stock.get("sector"),
-                        exchange="NSE",
-                        currency="INR",
-                    )
-                    db.add(instrument)
-                    db.flush()
-
-                selected = SelectedStock(
-                    id=str(uuid.uuid4()),
-                    instrument_id=instrument.id,
+        for stock in selected_stocks:
+            instrument = db.query(Instrument).filter(Instrument.symbol == stock["symbol"]).first()
+            if not instrument:
+                instrument = Instrument(
                     symbol=stock["symbol"],
                     name=stock.get("name", stock["symbol"]),
                     category=stock.get("category", "EQUITY"),
                     sector=stock.get("sector"),
-                    selection_score=stock["selection_score"],
-                    news_sentiment=stock.get("news_sentiment", 0.0),
-                    momentum_score=stock.get("momentum_score", 0.0),
-                    volatility_score=stock.get("volatility_score", 0.0),
-                    selection_reason=stock.get("selection_reason", ""),
-                    important_risks=stock.get("important_risks", []),
-                    selection_timestamp=now_india(),
-                    run_id=run_id,
-                    is_active=True,
+                    exchange="NSE",
+                    currency="INR",
                 )
-                db.add(selected)
-                count += 1
+                db.add(instrument)
+                db.flush()
 
-            run.status = "completed"
-            run.completed_at = now_india()
-            run.instruments_count = count
-            run.summary = f"Selected {count} instruments for manual session"
-            db.commit()
+            selected = SelectedStock(
+                id=str(uuid.uuid4()),
+                instrument_id=instrument.id,
+                symbol=stock["symbol"],
+                name=stock.get("name", stock["symbol"]),
+                category=stock.get("category", "EQUITY"),
+                sector=stock.get("sector"),
+                selection_score=stock["selection_score"],
+                news_sentiment=stock.get("news_sentiment", 0.0),
+                momentum_score=stock.get("momentum_score", 0.0),
+                volatility_score=stock.get("volatility_score", 0.0),
+                selection_reason=stock.get("selection_reason", ""),
+                important_risks=stock.get("important_risks", []),
+                selection_timestamp=now_india(),
+                run_id=run_id,
+                is_active=True,
+            )
+            db.add(selected)
+            count += 1
 
-            return {
-                "status": "completed",
-                "run_id": run_id,
-                "selected_count": count,
-                "selected_stocks": selected_stocks,
-            }
-        finally:
-            with conn.cursor() as cur:
-                cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+        run.status = "completed"
+        run.completed_at = now_india()
+        run.instruments_count = count
+        run.summary = f"Selected {count} instruments for manual session"
+        db.commit()
+
+        return {
+            "status": "completed",
+            "run_id": run_id,
+            "selected_count": count,
+            "selected_stocks": selected_stocks,
+        }
     except Exception as e:
         return {"status": "error", "message": str(e)}
+    finally:
+        _selection_lock.release()
 
 
 @app.get("/api/market/prices")
